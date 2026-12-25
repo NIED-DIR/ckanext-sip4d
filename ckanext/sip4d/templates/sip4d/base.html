@@ -42,7 +42,10 @@
   <div class="module-content input-prepend sip4d-searchform-div" >
     <span class="add-on">{{ _('Date Search') }}</span>
     <input type="text" style="cursor:pointer; width: 220px" readonly id="daterange_search"
-           data-module="sip4ddaterange_search" data-lang="{{ h.lang() }}" value="{{ daterange }}"/>
+           data-module="sip4ddaterange_search" data-lang="{{ h.lang() }}" data-now="{{ h.get_sip4d_local_now() }}" value="{{ daterange }}"/>
+    <span class="help-block">
+      {{ h.get_sip4d_display_timezone_name() }}
+    </span>
     <a href="{{ h.remove_url_param(['ext_startdate', 'ext_enddate']) }}"
          class="btn">{{ _('Clear') }}</a>
     <div>

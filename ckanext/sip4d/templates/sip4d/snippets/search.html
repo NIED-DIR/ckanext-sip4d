@@ -10,7 +10,10 @@
 <div class="module-content input-prepend">
   <span class="add-on"><i class="icon-calendar"></i></span>
   <input type="text" style="cursor:pointer; width: 150px" readonly id="daterange"
-         data-module="sip4ddaterange_query" data-lang="{{ h.lang() }}" value="{{ daterange }}"/>
+         data-module="sip4ddaterange_query" data-lang="{{ h.lang() }}" data-now="{{ h.get_sip4d_local_now() }}" value="{{ daterange }}"/>
+  <span class="help-block">
+    {{ h.get_sip4d_display_timezone_name() }}
+  </span>
 </div>
 {#
 {% set sip4d_authorized = h.check_access('sip4d_issysadmin') %}

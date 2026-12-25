@@ -36,26 +36,58 @@ this.ckan.module('sip4d_informationdate_picker', function ($, _) {
                 timePicker: true
             }
         },
-        initialize: function() {
-            var module = this;
+        initialize: function () {
             var lang = this.el.data('lang');
-            var datelocation = module.options.en;
-            if ('ja'===lang) {
-                datelocation = module.options.ja;
-            }
-            $('input[id="field-information_datetime"]').daterangepicker(
-                datelocation,
+            var input = $('#field-information_datetime');
+            var format = 'YYYY-MM-DDTHH:mm:ss';
+
+            var options = $.extend(
+                true,
+                {},
+                lang === 'ja'
+                    ? this.options.ja
+                    : this.options.en
             );
-            $('input[id="field-information_datetime"]').on('apply.daterangepicker', function(ev, picker) {
-                if ('ja'===lang) {
-                    $(this).val(picker.startDate.format('YYYY-MM-DDTHH:mm'));
-                } else {
-                    $(this).val(picker.startDate.format('MM-DD-YYYYTHH:mm'));
+
+            options.locale.format = format;
+            options.timePicker24Hour = true;
+            options.timePickerSeconds = true;
+            options.autoUpdateInput = false;
+
+            /*
+             * ここではUTC変換しない。
+             * UTCモードを「年月日時分秒の保持」に使い、
+             * ブラウザーのタイムゾーン補正を避ける。
+             * 実際のUTC変換はPython側で行う。
+             */
+            var initial = moment.utc(
+                input.val() || input.attr('data-now'),
+                moment.ISO_8601,
+                true
+            );
+
+            if (initial.isValid()) {
+                options.startDate = initial.clone();
+                options.endDate = initial.clone();
+            }
+
+            input.daterangepicker(options);
+
+            input.on(
+                'apply.daterangepicker',
+                function (event, picker) {
+                    $(this).val(
+                        picker.startDate.format(format)
+                    );
                 }
-            });
-            $('input[id="field-information_datetime"]').on('cancel.daterangepicker', function(ev, picker) {
-                $(this).val('');
-            });
+            );
+
+            input.on(
+                'cancel.daterangepicker',
+                function () {
+                    $(this).val('');
+                }
+            );
         }
     }
 });
