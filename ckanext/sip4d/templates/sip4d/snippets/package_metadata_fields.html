@@ -5,13 +5,25 @@
 
 <!-- <h2>{{ _('Disaster Field') }}</h2> -->
 {% set information_date = h.get_sip4d_pkg_dict_extra(data, 'information_date', '') %}
-{% set locale_date = h.get_sip4d_localedatetime(information_date) %}
+{% if 'information_datetime' in data %}
+  {% set locale_date = data.get('information_datetime') or '' %}
+{% else %}
+  {% set locale_date =
+      h.get_sip4d_localedatetime(information_date) %}
+{% endif %}
 {# form.input('information_date', label=_('Information Date'), id='field-information_date', placeholder='yyyy-mm-dd HH:MM:SS', value=information_date, error=errors.information_date, classes=['control-medium']) #}
 <div class="control-group control-medium">
   <label class="control-label" for="field-information_datetime">{{ _('Information Date') }}</label>
   <div class="controls ">
     <input type="text" style="cursor:pointer; width: 320px" readonly id="field-information_datetime"
-           name="information_datetime" data-module="sip4d_informationdate_picker" data-lang="{{ h.lang() }}" value="{{ locale_date }}"/>
+           name="information_datetime" data-module="sip4d_informationdate_picker" data-lang="{{ h.lang() }}" data-now="{{ h.get_sip4d_local_now() }}" value="{{ locale_date }}"/>
+    <span class="help-block">
+      {{ h.get_sip4d_display_timezone_name() }}
+    </span>
+
+    {% for error in errors.get('information_datetime', []) %}
+      <div class="error-block">{{ error }}</div>
+    {% endfor %}
   </div>
 </div>
 {% set type = 'asset' if h.ckan_version().split('.')[1] | int >= 9 else 'resource' %}

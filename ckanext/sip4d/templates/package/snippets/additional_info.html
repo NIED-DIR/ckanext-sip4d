@@ -95,18 +95,25 @@
         {% endif %}
         {% if pkg_dict.metadata_modified %}
           <tr>
-            <th scope="row" class="dataset-label">{{ _("Last Updated") }}</th>
+            <th scope="row" class="dataset-label">
+              {{ _("Last Updated") }}
+            </th>
             <td class="dataset-details">
-                {% snippet 'snippets/local_friendly_datetime.html', datetime_obj=pkg_dict.metadata_modified %}
+              {{ h.render_sip4d_datetime_with_timezone(
+                  pkg_dict.metadata_modified, h.lang()
+              ) }}
             </td>
           </tr>
         {% endif %}
         {% if pkg_dict.metadata_created %}
           <tr>
-            <th scope="row" class="dataset-label">{{ _("Created") }}</th>
-
+            <th scope="row" class="dataset-label">
+              {{ _("Created") }}
+            </th>
             <td class="dataset-details">
-                {% snippet 'snippets/local_friendly_datetime.html', datetime_obj=pkg_dict.metadata_created %}
+              {{ h.render_sip4d_datetime_with_timezone(
+                  pkg_dict.metadata_created, h.lang()
+              ) }}
             </td>
           </tr>
         {% endif %}

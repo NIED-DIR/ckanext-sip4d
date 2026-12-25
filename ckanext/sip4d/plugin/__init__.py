@@ -158,6 +158,12 @@ class Sip4DDataViewPlugin(Sip4DMixinPlugin, p.SingletonPlugin, tk.DefaultDataset
             "is_sip4d_guests_ban": sip4d_helpers.is_sip4d_guests_ban,
             "is_sip4d_user_page": sip4d_helpers.is_sip4d_user_page,
             "sip4d_featured_organizations": sip4d_helpers.sip4d_featured_organizations,
+            'get_sip4d_display_timezone_name':
+                sip4d_helpers.get_sip4d_display_timezone_name,
+            'get_sip4d_local_now':
+                sip4d_helpers.get_sip4d_local_now,
+            'render_sip4d_datetime_with_timezone':
+                sip4d_helpers.render_sip4d_datetime_with_timezone,
         }
 
 
@@ -186,83 +192,79 @@ class Sip4DDataPlugin(p.SingletonPlugin, tk.DefaultDatasetForm, DefaultTranslati
     def check_informationdate(self, package):
         if not package.id:
             return
+
         for extra in package.extras_list:
-            if extra.key == 'information_date':
-                if extra.state == 'active' and extra.value:
-                    try:
-                        valid_date = parse(extra.value)
-                        hasmicroseconds = False
-                        try:
-                            time_tuple = re.split('[^\d]+', extra.value, maxsplit=5)
-                            m = re.match('(?P<seconds>\d{2})(\.(?P<microseconds>\d{6}))?$', time_tuple[5])
-                            # seconds = int(m.groupdict().get('seconds'))
-                            microseconds = int(m.groupdict(0).get('microseconds'))
-                            if microseconds > 0:
-                                hasmicroseconds = True
-                        except ValueError as e:
-                            print(e)
-                        datetime_format = '%Y-%m-%dT%H:%M:%S'
-                        if hasmicroseconds:
-                            datetime_format = '%Y-%m-%dT%H:%M:%S.%f'
-                        extra.value = valid_date.strftime(datetime_format)
-                        break
-                    except ValueError as e:
-                        error_dict = {'information_date': [u'Error decoding datetime: %s' % str(e)]}
-                        raise tk.ValidationError(error_dict, error_summary=error_dict)
-                    except TypeError as e:
-                        error_dict = {'information_date': [u'Error decoding datetime: %s' % str(e)]}
-                        raise tk.ValidationError(error_dict, error_summary=error_dict)
+            if (
+                    extra.key == 'information_date'
+                    and extra.state == 'active'
+            ):
+                try:
+                    extra.value = (
+                        sip4d_helpers.normalize_information_date(
+                            extra.value
+                        )
+                    )
+                except (
+                        TypeError, ValueError, OverflowError
+                ) as exc:
+                    errors = {
+                        'information_date': [
+                            'Invalid information date: {}'.format(exc)
+                        ]
+                    }
+                    raise tk.ValidationError(
+                        errors,
+                        error_summary=errors,
+                    )
+
 
     def validate(self, context, data_dict, schema, action):
 
-        if action == 'package_update' or action == 'package_create':
-            extralist = ['information_date','information_datetime',
+        if action in ('package_create', 'package_update'):
+            try:
+                self._prepare_information_date(data_dict)
+
+            except (
+                    TypeError,
+                    ValueError,
+                    OverflowError,
+                    pytz.InvalidTimeError,
+            ) as exc:
+                error_key = (
+                    'information_datetime'
+                    if 'information_datetime' in data_dict
+                    else 'information_date'
+                )
+                return data_dict, {
+                    error_key: [
+                        'Invalid information date: {}'.format(exc)
+                    ]
+                }
+
+            extralist = [
                          'disaster_id', 'disaster_name',
                          'language', 'credit', 'testflg', 'harvest_flag', 'spatial',
                          'author_mailform', 'maintainer_mailform','harvestflg','harvestmode']
             for checkname in extralist:
                 checkvalue = None
                 checkflag = False
-                if checkname == 'information_datetime':
-                    if data_dict.get(checkname):
-                        checkvalue = data_dict.get(checkname)
-                        if checkvalue:
-                            try:
-                                valid_date = parse(checkvalue)
-                                local_dt = valid_date.replace(tzinfo=h.get_display_timezone())
-                                utc_date = local_dt.astimezone(pytz.utc)
-                                datetime_format = '%Y-%m-%dT%H:%M:%S'
-                                new_information_date = utc_date.strftime(datetime_format)
-                                checkvalue = new_information_date
-                            except (TypeError, ValueError) as e:
-                                print(e)
-                    if 'extras' in data_dict:
-                        for extra in data_dict['extras']:
-                            if extra['key'] == 'information_date':
-                                checkflag = True
-                                break
-                    else:
-                        data_dict['extras'] = []
-                    if not checkflag and checkvalue:
-                        extraitem = dict()
-                        extraitem['key'] = 'information_date'
-                        extraitem['value'] = checkvalue
-                        data_dict['extras'].append(extraitem)
+
+                if data_dict.get(checkname):
+                    checkvalue = data_dict.get(checkname)
+
+                if 'extras' in data_dict:
+                    for extra in data_dict['extras']:
+                        if extra['key'] == checkname:
+                            checkflag = True
+                            break
                 else:
-                    if data_dict.get(checkname):
-                        checkvalue = data_dict.get(checkname)
-                    if 'extras' in data_dict:
-                        for extra in data_dict['extras']:
-                            if extra['key'] == checkname:
-                                checkflag = True
-                                break
-                    else:
-                        data_dict['extras'] = []
-                    if not checkflag and checkvalue:
-                        extraitem = dict()
-                        extraitem['key'] = checkname
-                        extraitem['value'] = checkvalue
-                        data_dict['extras'].append(extraitem)
+                    data_dict['extras'] = []
+
+                if not checkflag and checkvalue:
+                    extraitem = dict()
+                    extraitem['key'] = checkname
+                    extraitem['value'] = checkvalue
+                    data_dict['extras'].append(extraitem)
 
             # 'author_email', 'maintainer_email'
             maillist = ['author_email', 'maintainer_email']
@@ -296,28 +298,21 @@ class Sip4DDataPlugin(p.SingletonPlugin, tk.DefaultDatasetForm, DefaultTranslati
         return tk.navl_validate(data_dict, schema, context)
 
     def _before_dataset_search_common(self, search_params):
-        # log.debug('call before_search')
-        # if 'q' in search_params:
-        #     search_params['q'] = html.escape(search_params['q'])
+        extras = search_params.get('extras') or {}
 
-        extras = search_params.get('extras')
-        if not extras:
-            return search_params
-        start_date = extras.get('ext_startdate')
-        end_date = extras.get('ext_enddate')
-        # locale to utc
-        utc_start_date = sip4d_helpers.get_utcdatetime(start_date)
-        utc_end_date = sip4d_helpers.get_utcdatetime(end_date)
-        # search params
-        if start_date and end_date and len(start_date) > 0 and len(end_date) > 0:
+        date_filter = (
+            sip4d_helpers.build_sip4d_date_filter(
+                extras.get('ext_startdate'),
+                extras.get('ext_enddate'),
+                'information_date',
+            )
+        )
+
+        if date_filter:
             fq = search_params.get('fq', '')
-            if fq:
-                fq = '{fq} +information_date:[{start_date} TO {end_date}]'.format(
-                    fq=fq, start_date=utc_start_date, end_date=utc_end_date)
-            else:
-                fq = 'information_date:[{start_date} TO {end_date}]'.format(
-                    start_date=utc_start_date, end_date=utc_end_date)
-            search_params['fq'] = fq
+            search_params['fq'] = '{} +{}'.format(
+                fq, date_filter
+            ).strip()
 
         return search_params
 
@@ -327,3 +322,51 @@ class Sip4DDataPlugin(p.SingletonPlugin, tk.DefaultDatasetForm, DefaultTranslati
     def before_search(self, search_params):
         return self._before_dataset_search_common(search_params)
 
+    def _prepare_information_date(self, data_dict):
+        extras = [
+            dict(extra)
+            for extra in (data_dict.get('extras') or [])
+        ]
+
+        if 'information_datetime' in data_dict:
+            # 画面入力を優先。空文字も反映してクリア可能にする。
+            utc_value = (
+                sip4d_helpers.local_datetime_to_utc(
+                    data_dict['information_datetime']
+                )
+            )
+
+            extras = [
+                extra for extra in extras
+                if extra.get('key') != 'information_date'
+            ]
+            extras.append({
+                'key': 'information_date',
+                'value': utc_value,
+            })
+
+        elif 'information_date' in data_dict:
+            # 従来のトップレベル指定にも対応。
+            if not any(
+                extra.get('key') == 'information_date'
+                for extra in extras
+            ):
+                extras.append({
+                    'key': 'information_date',
+                    'value': data_dict['information_date'],
+                })
+
+        for extra in extras:
+            if extra.get('key') == 'information_date':
+                extra['value'] = (
+                    sip4d_helpers.normalize_information_date(
+                        extra.get('value')
+                    )
+                )
+
+        if (
+            'extras' in data_dict
+            or 'information_datetime' in data_dict
+            or 'information_date' in data_dict
+        ):
+            data_dict['extras'] = extras

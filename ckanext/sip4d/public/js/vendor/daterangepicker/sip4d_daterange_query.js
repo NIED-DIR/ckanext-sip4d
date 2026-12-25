@@ -54,53 +54,90 @@ this.ckan.module('sip4ddaterange_query', function ($, _) {
                 $('<input type="hidden" id="ext_enddate" name="ext_enddate" />').appendTo(form);
             }
 
-            let ext_startdate = null;
-            let ext_enddate = null;
-            if(getURLParameter("ext_startdate")) {
-                ext_startdate = new Date(getURLParameter("ext_startdate"));
-                var offset = ext_startdate.getTimezoneOffset();
-                ext_startdate.setMinutes(ext_startdate.getMinutes() + offset);
-                var iso_start = getURLParameter("ext_startdate");
-                $('#ext_startdate').val(iso_start);
-                var startDateString = getURLParameter("ext_startdate");
-                $('#ext_startdate_after').text(startDateString);
-            }
-            if(getURLParameter("ext_enddate")) {
-                ext_enddate = new Date(getURLParameter("ext_enddate"));
-                var offset = ext_enddate.getTimezoneOffset();
-                ext_enddate.setMinutes(ext_enddate.getMinutes() + offset);
-                var iso_end = getURLParameter("ext_enddate");
-                $('#ext_enddate').val(iso_end);
-                var endDateString = getURLParameter("ext_enddate");
-                $('#ext_enddate_after').text(endDateString);
-            }
+            var format = 'YYYY-MM-DDTHH:mm:ss';
 
-            var datelocation = module.options.en;
-            if ('ja'===lang) {
-                datelocation = module.options.ja;
-            }
-            if (ext_startdate!=null) {
-                datelocation.startDate = ext_startdate;
-            }
-            if (ext_enddate!=null) {
-                datelocation.endDate = ext_enddate;
-            }
+            var startValue = getURLParameter('ext_startdate');
+            var endValue = getURLParameter('ext_enddate');
+
+            var ext_startdate = startValue
+                ? moment.utc(startValue, format, true)
+                : null;
+
+            var ext_enddate = endValue
+                ? moment.utc(endValue, format, true)
+                : null;
+
+            // フォーム送信用の値を復元する
+            $('#ext_startdate').val(startValue || '');
+            $('#ext_enddate').val(endValue || '');
+
+            // 検索条件の表示を復元する
+            $('#ext_startdate_after').text(startValue || '');
+            $('#ext_enddate_after').text(endValue || '');
+
+            // 言語別の設定を複製する
+            var datelocation = $.extend(
+                true,
+                {},
+                lang === 'ja'
+                    ? module.options.ja
+                    : module.options.en
+            );
+
+            // サーバーから渡された、設定タイムゾーンの現在日時
+            // この段階ではUTC変換せず、年月日時分秒を保持する
+            var now = moment.utc(
+                this.el.attr('data-now'),
+                moment.ISO_8601,
+                true
+            );
+
+            datelocation.timePicker24Hour = true;
+            datelocation.timePickerSeconds = true;
+
+            // 検索条件があれば復元し、なければ設定TZの当日0時
+            datelocation.startDate = (
+                ext_startdate && ext_startdate.isValid()
+            ) ? ext_startdate.clone() : now.clone().startOf('day');
+
+            datelocation.endDate = (
+                ext_enddate && ext_enddate.isValid()
+            ) ? ext_enddate.clone() : now.clone().startOf('day');
 
             $('input[id="daterange"]').daterangepicker(
                 datelocation,
             );
-            $('input[id="daterange"]').on('apply.daterangepicker', function(ev, picker) {
-                if ('ja'===lang) {
-                    $(this).val(picker.startDate.format('YYYY/MM/DD') + ' - ' + picker.endDate.format('YYYY/MM/DD'));
-                } else {
-                    $(this).val(picker.startDate.format('MM/DD/YYYY') + ' - ' + picker.endDate.format('MM/DD/YYYY'));
+            $('input[id="daterange"]').on(
+                'apply.daterangepicker',
+                function (ev, picker) {
+                    if ('ja' === lang) {
+                        $(this).val(
+                            picker.startDate.format('YYYY/MM/DD')
+                            + ' - '
+                            + picker.endDate.format('YYYY/MM/DD')
+                        );
+                    } else {
+                        $(this).val(
+                            picker.startDate.format('MM/DD/YYYY')
+                            + ' - '
+                            + picker.endDate.format('MM/DD/YYYY')
+                        );
+                    }
+
+                    // 設定タイムゾーンの日時として送るため、Zを付けない
+                    var start = picker.startDate.format(
+                        'YYYY-MM-DDTHH:mm:ss'
+                    );
+                    var end = picker.endDate.format(
+                        'YYYY-MM-DDTHH:mm:ss'
+                    );
+
+                    $('#ext_startdate').val(start);
+                    $('#ext_enddate').val(end);
+
+                    $('.search-form').submit();
                 }
-                start = picker.startDate.format('YYYY-MM-DDTHH:mm:ss') + 'Z';
-                end = picker.endDate.format('YYYY-MM-DDTHH:mm:ss') + 'Z';
-                $('#ext_startdate').val(start);
-                $('#ext_enddate').val(end);
-                $(".search-form").submit();
-            });
+            );
             $('input[id="daterange"]').on('cancel.daterangepicker', function(ev, picker) {
                 $(this).val('');
             });
