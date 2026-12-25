@@ -2,7 +2,9 @@
 
 import re
 import json
+from datetime import datetime
 from dateutil.parser import parse
+from dateutil.tz import datetime_exists, datetime_ambiguous
 import pytz
 import ckan.plugins.toolkit as tk
 from ckan.common import config
@@ -70,42 +72,150 @@ def get_sip4d_timerange_value(start, end):
     return ""
 
 
-def get_sip4d_localedatetime(datetime):
-    if not datetime:
-        return ""
-    try:
-        valid_date = parse(datetime)
-        # utc_dt = valid_date.replace(tzinfo=pytz.timezone('UTC'))
-        utc_tz = pytz.timezone('UTC')
-        utc_dt = utc_tz.localize(valid_date)
-        locale_now = utc_dt.astimezone(h.get_display_timezone())
-        datetime_format = '%Y-%m-%dT%H:%M:%S'
-        return locale_now.strftime(datetime_format)
-    except (TypeError, ValueError) as e:
-        print(e)
-    return ""
+def _attach_timezone(value, timezone):
+    """タイムゾーンのない日時に、正しい時差を付与する。"""
+    if hasattr(timezone, 'localize'):
+        # pytz：曖昧な時刻・存在しない時刻は拒否する。
+        return timezone.localize(value, is_dst=None)
+
+    # zoneinfoなど。
+    if not datetime_exists(value, timezone):
+        raise ValueError('This local time does not exist')
+    if datetime_ambiguous(value, timezone):
+        raise ValueError('This local time is ambiguous')
+
+    return value.replace(tzinfo=timezone)
 
 
-def get_utcdatetime(datetime):
-    if not datetime:
-        return ""
-    has_timezone = False
-    if datetime.endswith('Z'):
-        datetime = datetime.rstrip('Z')
-        has_timezone = True
+def _parse_datetime(value, default_timezone):
+    valid_date = parse(value)
+
+    if valid_date.tzinfo is None:
+        valid_date = _attach_timezone(
+            valid_date, default_timezone
+        )
+
+    return valid_date
+
+
+def _format_datetime(value):
+    date_format = '%Y-%m-%dT%H:%M:%S'
+    if value.microsecond:
+        date_format += '.%f'
+
+    return value.strftime(date_format)
+
+
+def normalize_information_date(value):
+    """API・保存用。タイムゾーンなし入力はUTC。"""
+    if value is None or value == '':
+        return ''
+
+    valid_date = _parse_datetime(value, pytz.utc)
+    return _format_datetime(
+        valid_date.astimezone(pytz.utc)
+    )
+
+
+def local_datetime_to_utc(value):
+    """画面入力用。タイムゾーンなし入力は表示TZ。"""
+    if value is None or value == '':
+        return ''
+
+    valid_date = _parse_datetime(
+        value, h.get_display_timezone()
+    )
+    return _format_datetime(
+        valid_date.astimezone(pytz.utc)
+    )
+
+
+def get_sip4d_localedatetime(value):
+    """保存されたUTC値を画面用の日時へ変換する。"""
+    if value is None or value == '':
+        return ''
+
     try:
-        valid_date = parse(datetime)
-        # locale_date = valid_date.replace(tzinfo=h.get_display_timezone())
-        locale_tz = h.get_display_timezone()
-        locale_date = locale_tz.localize(valid_date)
-        utc_dt = locale_date.astimezone(pytz.timezone('UTC'))
-        datetime_format = '%Y-%m-%dT%H:%M:%S'
-        if has_timezone:
-            datetime_format = '%Y-%m-%dT%H:%M:%SZ'
-        return utc_dt.strftime(datetime_format)
-    except (TypeError, ValueError) as e:
-        print(e)
-    return ""
+        valid_date = _parse_datetime(value, pytz.utc)
+        return _format_datetime(
+            valid_date.astimezone(
+                h.get_display_timezone()
+            )
+        )
+    except (TypeError, ValueError, OverflowError):
+        log.warning(
+            'Invalid information_date: %r', value
+        )
+        return ''
+
+
+def get_utcdatetime(value):
+    """画面検索条件をSolr用のUTC・Z付き形式へ変換する。"""
+    utc_value = local_datetime_to_utc(value)
+    return utc_value + 'Z' if utc_value else ''
+
+
+def get_sip4d_display_timezone_name():
+    return str(h.get_display_timezone())
+
+
+def get_sip4d_local_now():
+    return _format_datetime(
+        datetime.now(pytz.utc).astimezone(
+            h.get_display_timezone()
+        )
+    )
+
+
+def build_sip4d_date_filter(
+        start, end, field='information_date'):
+    allowed_fields = {
+        'information_date',
+        'metadata_modified',
+        'metadata_created',
+    }
+
+    if field not in allowed_fields:
+        raise tk.ValidationError({
+            'ext_search_date_type': [
+                'Invalid date field'
+            ]
+        })
+
+    if not start and not end:
+        return ''
+
+    try:
+        utc_start = (
+            get_utcdatetime(start) if start else '*'
+        )
+        utc_end = (
+            get_utcdatetime(end) if end else '*'
+        )
+
+        if (
+            start and end
+            and parse(utc_start) > parse(utc_end)
+        ):
+            raise ValueError(
+                'Start date must not be after end date'
+            )
+
+    except (
+        TypeError,
+        ValueError,
+        OverflowError,
+        pytz.InvalidTimeError,
+    ) as exc:
+        raise tk.ValidationError({
+            'information_date': [
+                'Invalid date range: {}'.format(exc)
+            ]
+        })
+
+    return '{}:[{} TO {}]'.format(
+        field, utc_start, utc_end
+    )
 
 
 def render_sip4d_datetime(strdatetime, lang):
@@ -128,6 +238,47 @@ def render_sip4d_datetime(strdatetime, lang):
     except (TypeError, ValueError) as e:
         print(e)
     return strdatetime
+
+
+def render_sip4d_datetime_with_timezone(value, lang):
+    """UTC値を設定タイムゾーンへ変換し、時差付きで表示する。"""
+    if value is None or value == '':
+        return ''
+
+    try:
+        # タイムゾーンなしの保存値はUTCと解釈する
+        utc_date = _parse_datetime(value, pytz.utc)
+
+        local_date = utc_date.astimezone(
+            h.get_display_timezone()
+        )
+
+        # 既存の言語別日時書式を使用する
+        date_text = render_sip4d_datetime(
+            _format_datetime(local_date),
+            lang,
+        )
+
+        # 対象日時のUTCオフセットを取得する
+        # 夏時間のあるTZでも、その日時に対応した時差になる
+        offset_seconds = int(
+            local_date.utcoffset().total_seconds()
+        )
+        sign = '+' if offset_seconds >= 0 else '-'
+        hours, remainder = divmod(abs(offset_seconds), 3600)
+        minutes, seconds = divmod(remainder, 60)
+
+        timezone_text = 'UTC{}{:02d}:{:02d}'.format(
+            sign, hours, minutes
+        )
+        if seconds:
+            timezone_text += ':{:02d}'.format(seconds)
+
+        return '{} ({})'.format(date_text, timezone_text)
+
+    except (TypeError, ValueError, OverflowError):
+        log.warning('Invalid datetime for display: %r', value)
+        return ''
 
 
 def is_sip4d_guests_ban():

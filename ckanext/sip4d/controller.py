@@ -40,18 +40,16 @@ class Sip4DCustomViewController(BaseController):
             if not tk.c.order_by.endswith('asc') and not tk.c.order_by.endswith('desc'):
                 tk.c.order_by = 'information_date desc'
 
-            # startdatetime-enddatetime
+            # 検索画面で入力された、設定タイムゾーンの日時
             start_date = request.params.get('ext_startdate', None)
             end_date = request.params.get('ext_enddate', None)
-            # datetime2utc
-            utc_start_date = sip4d_helpers.get_utcdatetime(start_date)
-            utc_end_date = sip4d_helpers.get_utcdatetime(end_date)
 
-            fq = ''
-            if utc_start_date and utc_end_date and utc_start_date.__len__ > 0 and utc_end_date.__len__ > 0:
-                fq = 'information_date:[{start_date} TO {end_date}]'.format(
-                    start_date=utc_start_date, end_date=utc_end_date)
-
+            # UTCへ変換し、Solrの日時検索条件を生成する
+            fq = sip4d_helpers.build_sip4d_date_filter(
+                start_date,
+                end_date,
+                'information_date',
+            )
             search_dict = {
                 'q': q,
                 'fq': fq,
@@ -85,11 +83,20 @@ class Sip4DCustomViewController(BaseController):
                 tk.c.page.startdate = start_date
             if end_date:
                 tk.c.page.enddate = end_date
+
         except logic.NotAuthorized:
-            tk.abort(403, tk._('Not authorized to see this page'))
+            tk.abort(
+                403, tk._('Not authorized to see this page')
+            )
+
+        # 【追加】不正な日時・開始終了逆転は入力エラー
+        except tk.ValidationError:
+            tk.abort(400, tk._('Invalid date range'))
+
         except Exception as e:
             log.error('DisasterInfo search error: %r', e.args)
             tk.abort(500)
+
         return tk.render('sip4d/base.html')
 
     def disasterupdate(self):

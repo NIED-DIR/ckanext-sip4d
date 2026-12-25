@@ -29,7 +29,13 @@ def _encode_params(params):
 
 
 def datesetview():
-    context = {'model': model, 'session': model.Session, 'user': tk.c.user or tk.c.author, 'return_query': True}
+    context = {
+        'model': model,
+        'session': model.Session,
+        'user': tk.c.user or tk.c.author,
+        'return_query': True,
+    }
+
     try:
         strlimit = request.params.get('limit', '20')
         strpage = request.params.get('page', '1')
@@ -42,24 +48,29 @@ def datesetview():
         page = int(strpage)
 
         q = g.q = request.params.get('q', '')
-        tk.c.order_by = request.params.get('sort', 'information_date desc')
-        if not tk.c.order_by.endswith('asc') and not tk.c.order_by.endswith('desc'):
+        tk.c.order_by = request.params.get(
+            'sort', 'information_date desc'
+        )
+        if (
+                not tk.c.order_by.endswith('asc')
+                and not tk.c.order_by.endswith('desc')
+        ):
             tk.c.order_by = 'information_date desc'
 
-        # startdatetime-enddatetime
         start_date = request.params.get('ext_startdate', None)
         end_date = request.params.get('ext_enddate', None)
-        # search date type
-        ext_search_date_type = request.params.get('ext_search_date_type', 'information_date')
-        # datetime2utc
-        utc_start_date = sip4d_helpers.get_utcdatetime(start_date)
-        utc_end_date = sip4d_helpers.get_utcdatetime(end_date)
-        # log.debug("utc_start_date %s" % utc_start_date)
+        ext_search_date_type = request.params.get(
+            'ext_search_date_type', 'information_date'
+        )
 
-        fq = ''
-        if utc_start_date and utc_end_date and len(utc_start_date) > 0 and len(utc_end_date) > 0:
-            fq = '{ext_search_date_type}:[{start_date} TO {end_date}]'.format(
-                ext_search_date_type=ext_search_date_type, start_date=utc_start_date, end_date=utc_end_date)
+        # 【変更】
+        # 設定タイムゾーンの入力日時をUTCへ変換し、
+        # Solrの日時検索条件を生成する。
+        fq = sip4d_helpers.build_sip4d_date_filter(
+            start_date,
+            end_date,
+            ext_search_date_type,
+        )
 
         search_dict = {
             'q': q,
@@ -68,15 +79,21 @@ def datesetview():
             'sort': tk.c.order_by,
             'start': (page - 1) * limit,
             'include_private': tk.asbool(config.get(
-                'ckan.search.default_include_private', True)),
+                'ckan.search.default_include_private', True
+            )),
         }
 
-        params_nopage = [(k, v) for k, v in request.params.items() if k != 'page']
+        params_nopage = [
+            (k, v)
+            for k, v in request.params.items()
+            if k != 'page'
+        ]
 
-        query = logic.get_action('package_search')(context, search_dict)
+        query = logic.get_action('package_search')(
+            context, search_dict
+        )
 
         def pager_url(q=None, page=None):
-            # url = h.url_for(controller='ckanext.sip4d.controller:Sip4DCustomViewController', action='datesetview')
             url = h.url_for('/sip4d/sip4d_update_list_page')
             params = list(params_nopage)
             params.append(('page', page))
@@ -87,7 +104,7 @@ def datesetview():
             page=page,
             url=pager_url,
             item_count=query['count'],
-            items_per_page=limit
+            items_per_page=limit,
         )
 
         tk.c.page.items = query['results']
@@ -97,10 +114,18 @@ def datesetview():
             tk.c.page.enddate = end_date
 
         return render('sip4d/base.html')
+
     except tk.NotAuthorized:
-        return tk.abort(403, _('Not authorized to see this page'))
+        return tk.abort(
+            403, _('Not authorized to see this page')
+        )
     except tk.ObjectNotFound:
         return tk.abort(404, _('ObjectNotFound'))
+
+    # 【追加】不正な日時・検索対象・開始終了逆転は入力エラー
+    except tk.ValidationError:
+        return tk.abort(400, _('Invalid date range'))
+
     except Exception as e:
         log.error('DisasterInfo search error: %r', e.args)
         return tk.abort(500)
